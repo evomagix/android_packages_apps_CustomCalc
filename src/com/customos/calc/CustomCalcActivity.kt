@@ -5,10 +5,13 @@
 
 package com.customos.calc
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.os.Bundle
 import android.os.UserHandle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
@@ -17,30 +20,36 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -61,6 +70,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,13 +78,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.util.Locale
 
 class CustomCalcActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -85,6 +97,20 @@ class CustomCalcActivity : ComponentActivity() {
             }
         }
     }
+}
+
+private fun copyToClipboard(context: Context, text: String) {
+    if (text.isBlank()) return
+    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+    clipboard.setPrimaryClip(ClipData.newPlainText("CustomCalc", text))
+    Toast.makeText(context, context.getString(R.string.copied_to_clipboard), Toast.LENGTH_SHORT).show()
+}
+
+private fun EvalError.toMessageRes(): Int = when (this) {
+    EvalError.DIVIDE_BY_ZERO -> R.string.error_divide_by_zero
+    EvalError.DOMAIN -> R.string.error_domain
+    EvalError.OVERFLOW -> R.string.error_overflow
+    EvalError.SYNTAX -> R.string.error_syntax
 }
 
 @Composable
@@ -108,8 +134,7 @@ private fun CustomCalcTheme(content: @Composable () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CustomCalcApp() {
-    val isEs = remember { Locale.getDefault().language.equals("es", ignoreCase = true) }
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
 
     Scaffold(
         bottomBar = {
@@ -118,33 +143,37 @@ private fun CustomCalcApp() {
                     selected = tab == 0,
                     onClick = { tab = 0 },
                     icon = { Icon(Icons.Rounded.Calculate, null) },
-                    label = { Text(if (isEs) "Calculadora" else "Calculator") }
+                    label = { Text(stringResource(R.string.tab_calculator)) }
                 )
                 NavigationBarItem(
                     selected = tab == 1,
                     onClick = { tab = 1 },
                     icon = { Icon(Icons.Rounded.SwapHoriz, null) },
-                    label = { Text(if (isEs) "Conversor" else "Converter") }
+                    label = { Text(stringResource(R.string.tab_converter)) }
                 )
             }
         }
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding())) {
-            if (tab == 0) CalculatorScreen(isEs) else UnitConverterScreen(isEs)
+            if (tab == 0) CalculatorScreen() else UnitConverterScreen()
         }
     }
 }
 
+private val CONTINUE_TOKENS = setOf("+", "−", "×", "÷", "^", "%", "!", "^2", "^(-1)")
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CalculatorScreen(isEs: Boolean) {
+private fun CalculatorScreen() {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val prefs = remember { context.getSharedPreferences("calc_history", Context.MODE_PRIVATE) }
 
-    var expr by remember { mutableStateOf("") }
-    var scientific by remember { mutableStateOf(false) }
-    var useDeg by remember { mutableStateOf(true) }
+    var expr by rememberSaveable { mutableStateOf("") }
+    var justEvaluated by rememberSaveable { mutableStateOf(false) }
+    var explicitError by rememberSaveable { mutableStateOf<EvalError?>(null) }
+    var scientific by rememberSaveable { mutableStateOf(false) }
+    var useDeg by rememberSaveable { mutableStateOf(true) }
     var showHistory by remember { mutableStateOf(false) }
     var history by remember {
         mutableStateOf(
@@ -152,30 +181,67 @@ private fun CalculatorScreen(isEs: Boolean) {
         )
     }
 
-    val preview = remember(expr, useDeg) {
-        MathEvaluator.evaluate(expr, useDeg)?.let { MathEvaluator.formatResult(it) } ?: ""
+    val liveEval = remember(expr, useDeg) {
+        MathEvaluator.evaluateDetailed(expr, useDeg)
     }
+    val preview = remember(liveEval) {
+        (liveEval as? EvalResult.Success)?.let { MathEvaluator.formatResult(it.value) } ?: ""
+    }
+    val displayedError: EvalError? = explicitError ?: (liveEval as? EvalResult.Error)?.error?.takeIf {
+        it != EvalError.SYNTAX
+    }
+    val copyableText = preview.ifEmpty { expr.takeIf { it.isNotEmpty() && displayedError == null } ?: "" }
 
     fun append(token: String) {
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        expr += token
+        explicitError = null
+        if (justEvaluated) {
+            if (token in CONTINUE_TOKENS) {
+                expr += token
+            } else {
+                expr = if (token == ".") "0." else token
+            }
+            justEvaluated = false
+        } else {
+            expr += token
+        }
+    }
+
+    fun toggleSign() {
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        explicitError = null
+        expr = MathEvaluator.toggleSign(expr)
+        justEvaluated = false
     }
 
     fun evaluateNow() {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        val res = MathEvaluator.evaluate(expr, useDeg) ?: return
-        val formatted = MathEvaluator.formatResult(res)
-        val record = "$expr = $formatted"
-        val nextHist = (listOf(record) + history).take(50)
-        history = nextHist
-        prefs.edit().putString("items", nextHist.joinToString("\n")).apply()
-        expr = formatted
+        if (expr.isEmpty()) return
+        when (val res = MathEvaluator.evaluateDetailed(expr, useDeg)) {
+            is EvalResult.Success -> {
+                val formatted = MathEvaluator.formatResult(res.value)
+                if (expr != formatted) {
+                    val record = "$expr = $formatted"
+                    val nextHist = (listOf(record) + history).take(50)
+                    history = nextHist
+                    prefs.edit().putString("items", nextHist.joinToString("\n")).apply()
+                }
+                expr = formatted
+                justEvaluated = true
+                explicitError = null
+            }
+            is EvalResult.Error -> {
+                explicitError = res.error
+                justEvaluated = false
+            }
+            null -> Unit
+        }
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (isEs) "Calculadora" else "Calculator", fontWeight = FontWeight.SemiBold) },
+                title = { Text(stringResource(R.string.tab_calculator), fontWeight = FontWeight.SemiBold) },
                 actions = {
                     if (scientific) {
                         TextButton(onClick = { useDeg = !useDeg }) {
@@ -183,10 +249,16 @@ private fun CalculatorScreen(isEs: Boolean) {
                         }
                     }
                     IconButton(onClick = { scientific = !scientific }) {
-                        Icon(Icons.Rounded.Science, contentDescription = null)
+                        Icon(
+                            Icons.Rounded.Science,
+                            contentDescription = stringResource(R.string.scientific_toggle)
+                        )
                     }
                     IconButton(onClick = { showHistory = true }) {
-                        Icon(Icons.Rounded.History, contentDescription = null)
+                        Icon(
+                            Icons.Rounded.History,
+                            contentDescription = stringResource(R.string.history_title)
+                        )
                     }
                 }
             )
@@ -205,39 +277,92 @@ private fun CalculatorScreen(isEs: Boolean) {
                 modifier = Modifier.fillMaxWidth().weight(1f)
             ) {
                 Column(
-                    modifier = Modifier.fillMaxSize().padding(22.dp),
-                    verticalArrangement = Arrangement.Bottom,
-                    horizontalAlignment = Alignment.End
+                    modifier = Modifier.fillMaxSize().padding(20.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = expr.ifEmpty { "0" },
-                        fontSize = if (expr.length > 14) 30.sp else 44.sp,
-                        lineHeight = 48.sp,
-                        fontWeight = FontWeight.Light,
-                        textAlign = TextAlign.End,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = preview,
-                        fontSize = 24.sp,
-                        color = MaterialTheme.colorScheme.primary,
-                        textAlign = TextAlign.End,
-                        maxLines = 1,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val toggleSignDesc = stringResource(R.string.action_toggle_sign)
+                        Surface(
+                            onClick = { toggleSign() },
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.semantics { contentDescription = toggleSignDesc }
+                        ) {
+                            Text(
+                                text = "±",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            )
+                        }
+
+                        if (copyableText.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    copyToClipboard(context, copyableText)
+                                }
+                            ) {
+                                Icon(
+                                    Icons.Rounded.ContentCopy,
+                                    contentDescription = stringResource(R.string.action_copy),
+                                    modifier = Modifier.size(20.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.End
+                    ) {
+                        Text(
+                            text = expr.ifEmpty { "0" },
+                            fontSize = if (expr.length > 14) 30.sp else 44.sp,
+                            lineHeight = 48.sp,
+                            fontWeight = FontWeight.Light,
+                            textAlign = TextAlign.End,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        val statusText = displayedError?.let { stringResource(it.toMessageRes()) } ?: preview
+                        Text(
+                            text = statusText,
+                            fontSize = if (displayedError != null) 18.sp else 24.sp,
+                            color = if (displayedError != null) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            textAlign = TextAlign.End,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = copyableText.isNotEmpty() && displayedError == null) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    copyToClipboard(context, copyableText)
+                                }
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             AnimatedVisibility(visible = scientific) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val sciRows = listOf(
                         listOf("sin(" to "sin", "cos(" to "cos", "tan(" to "tan", "π" to "π", "e" to "e"),
-                        listOf("ln(" to "ln", "log(" to "log", "√(" to "√", "^" to "^", "!" to "!")
+                        listOf("asin(" to "sin⁻¹", "acos(" to "cos⁻¹", "atan(" to "tan⁻¹", "ln(" to "ln", "log(" to "log"),
+                        listOf("√(" to "√", "^" to "^", "!" to "!", "^2" to "x²", "^(-1)" to "1/x")
                     )
                     sciRows.forEach { row ->
                         Row(
@@ -249,13 +374,13 @@ private fun CalculatorScreen(isEs: Boolean) {
                                     onClick = { append(tok) },
                                     shape = RoundedCornerShape(16.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    modifier = Modifier.weight(1f).height(44.dp)
+                                    modifier = Modifier.weight(1f).height(42.dp)
                                 ) {
                                     Column(
                                         verticalArrangement = Arrangement.Center,
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
-                                        Text(lbl, fontWeight = FontWeight.Medium)
+                                        Text(lbl, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                                     }
                                 }
                             }
@@ -294,27 +419,48 @@ private fun CalculatorScreen(isEs: Boolean) {
                             Surface(
                                 onClick = {
                                     when (key) {
-                                        "AC" -> { haptic.performHapticFeedback(HapticFeedbackType.LongPress); expr = "" }
-                                        "DEL" -> { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); if (expr.isNotEmpty()) expr = expr.dropLast(1) }
+                                        "AC" -> {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            expr = ""
+                                            justEvaluated = false
+                                            explicitError = null
+                                        }
+                                        "DEL" -> {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            explicitError = null
+                                            justEvaluated = false
+                                            if (expr.isNotEmpty()) expr = expr.dropLast(1)
+                                        }
                                         "=" -> evaluateNow()
                                         "()" -> {
-                                            val open = expr.count { it == '(' }
-                                            val close = expr.count { it == ')' }
-                                            append(if (open > close && expr.lastOrNull()?.let { it.isDigit() || it == ')' || it == 'π' } == true) ")" else "(")
+                                            if (justEvaluated) {
+                                                append("(")
+                                            } else {
+                                                val open = expr.count { it == '(' }
+                                                val close = expr.count { it == ')' }
+                                                val canClose = expr.lastOrNull()?.let {
+                                                    it.isDigit() || it == ')' || it == 'π' || it == 'e' || it == '%' || it == '!'
+                                                } == true
+                                                append(if (open > close && canClose) ")" else "(")
+                                            }
                                         }
                                         else -> append(key)
                                     }
                                 },
                                 shape = CircleShape,
                                 color = bg,
-                                modifier = Modifier.weight(1f).height(66.dp)
+                                modifier = Modifier.weight(1f).height(64.dp)
                             ) {
                                 Column(
                                     verticalArrangement = Arrangement.Center,
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     if (key == "DEL") {
-                                        Icon(Icons.AutoMirrored.Rounded.Backspace, contentDescription = null, tint = fg)
+                                        Icon(
+                                            Icons.AutoMirrored.Rounded.Backspace,
+                                            contentDescription = stringResource(R.string.action_backspace),
+                                            tint = fg
+                                        )
                                     } else {
                                         Text(key, fontSize = 24.sp, fontWeight = FontWeight.Medium, color = fg)
                                     }
@@ -331,19 +477,28 @@ private fun CalculatorScreen(isEs: Boolean) {
         AlertDialog(
             onDismissRequest = { showHistory = false },
             title = {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (isEs) "Historial" else "History")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(stringResource(R.string.history_title))
                     if (history.isNotEmpty()) {
                         IconButton(onClick = {
                             history = emptyList()
                             prefs.edit().remove("items").apply()
-                        }) { Icon(Icons.Rounded.DeleteSweep, null) }
+                        }) {
+                            Icon(
+                                Icons.Rounded.DeleteSweep,
+                                contentDescription = stringResource(R.string.history_clear)
+                            )
+                        }
                     }
                 }
             },
             text = {
                 if (history.isEmpty()) {
-                    Text(if (isEs) "Sin operaciones recientes." else "No recent calculations.")
+                    Text(stringResource(R.string.history_empty))
                 } else {
                     LazyColumn(modifier = Modifier.height(300.dp)) {
                         items(history) { item ->
@@ -353,7 +508,11 @@ private fun CalculatorScreen(isEs: Boolean) {
                                     .fillMaxWidth()
                                     .clickable {
                                         val res = item.substringAfterLast("=").trim()
-                                        if (res.isNotEmpty()) expr = res
+                                        if (res.isNotEmpty()) {
+                                            expr = res
+                                            justEvaluated = true
+                                            explicitError = null
+                                        }
                                         showHistory = false
                                     }
                                     .padding(vertical = 10.dp),
@@ -365,7 +524,7 @@ private fun CalculatorScreen(isEs: Boolean) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showHistory = false }) { Text("OK") }
+                TextButton(onClick = { showHistory = false }) { Text(stringResource(R.string.ok)) }
             }
         )
     }
@@ -373,80 +532,377 @@ private fun CalculatorScreen(isEs: Boolean) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun UnitConverterScreen(isEs: Boolean) {
-    var catIdx by remember { mutableIntStateOf(0) }
-    val cat = UnitConverterCatalog.categories[catIdx]
-    var fromIdx by remember(catIdx) { mutableIntStateOf(0) }
-    var toIdx by remember(catIdx) { mutableIntStateOf(if (cat.units.size > 1) 1 else 0) }
-    var inputStr by remember { mutableStateOf("1") }
+private fun UnitConverterScreen() {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val categories = UnitConverterCatalog.categories
+    val tipCategoryIdx = categories.size
 
-    val converted = remember(catIdx, fromIdx, toIdx, inputStr) {
-        val v = inputStr.toDoubleOrNull() ?: return@remember "—"
-        val base = cat.units[fromIdx].toBase(v)
-        MathEvaluator.formatResult(cat.units[toIdx].fromBase(base))
-    }
+    var catIdx by rememberSaveable { mutableIntStateOf(0) }
+    var fromIdx by rememberSaveable { mutableIntStateOf(0) }
+    var toIdx by rememberSaveable { mutableIntStateOf(1) }
+    var inputStr by rememberSaveable { mutableStateOf("1") }
+
+    // Tip calculator state
+    var billStr by rememberSaveable { mutableStateOf("") }
+    var tipPercentStr by rememberSaveable { mutableStateOf("15") }
+    var splitCount by rememberSaveable { mutableIntStateOf(1) }
 
     Scaffold(
         topBar = {
-            TopAppBar(title = { Text(if (isEs) "Conversor de unidades" else "Unit Converter", fontWeight = FontWeight.SemiBold) })
+            TopAppBar(
+                title = {
+                    Text(
+                        stringResource(R.string.converter_title),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            )
         }
     ) { padding ->
         Column(
-            modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(16.dp)
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                UnitConverterCatalog.categories.forEachIndexed { idx, c ->
+                categories.forEachIndexed { idx, c ->
                     FilterChip(
                         selected = catIdx == idx,
-                        onClick = { catIdx = idx },
-                        label = { Text(if (isEs) c.nameEs else c.nameEn) }
+                        onClick = {
+                            if (catIdx != idx) {
+                                catIdx = idx
+                                fromIdx = 0
+                                toIdx = if (c.units.size > 1) 1 else 0
+                            }
+                        },
+                        label = { Text(stringResource(c.nameRes)) }
                     )
                 }
+                FilterChip(
+                    selected = catIdx == tipCategoryIdx,
+                    onClick = { catIdx = tipCategoryIdx },
+                    label = { Text(stringResource(R.string.unit_tip)) }
+                )
             }
 
-            OutlinedTextField(
-                value = inputStr,
-                onValueChange = { inputStr = it },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                label = { Text("${if (isEs) "Valor en" else "Value in"} ${cat.units[fromIdx].label}") },
-                modifier = Modifier.fillMaxWidth()
-            )
+            if (catIdx == tipCategoryIdx) {
+                TipCalculatorContent(
+                    billStr = billStr,
+                    onBillChange = { billStr = it },
+                    tipPercentStr = tipPercentStr,
+                    onTipPercentChange = { tipPercentStr = it },
+                    splitCount = splitCount,
+                    onSplitChange = { splitCount = it.coerceIn(1, 99) },
+                    onCopy = { text ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        copyToClipboard(context, text)
+                    }
+                )
+            } else {
+                val cat = categories[catIdx.coerceIn(0, categories.lastIndex)]
+                val safeFrom = fromIdx.coerceIn(0, cat.units.lastIndex)
+                val safeTo = toIdx.coerceIn(0, cat.units.lastIndex)
 
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                cat.units.forEachIndexed { i, u ->
-                    FilterChip(selected = fromIdx == i, onClick = { fromIdx = i }, label = { Text(u.label) })
+                val converted = remember(catIdx, safeFrom, safeTo, inputStr) {
+                    val normalized = inputStr.replace("−", "-").replace(",", ".").trim()
+                    val v = normalized.toDoubleOrNull() ?: return@remember null
+                    val base = cat.units[safeFrom].toBase(v)
+                    MathEvaluator.formatResult(cat.units[safeTo].fromBase(base))
+                }
+
+                OutlinedTextField(
+                    value = inputStr,
+                    onValueChange = { raw ->
+                        val cleaned = raw.replace("−", "-").replace(",", ".")
+                        val validMinus = cleaned.indexOf('-') <= 0 && cleaned.count { it == '-' } <= 1
+                        val validDot = cleaned.count { it == '.' } <= 1
+                        if (validMinus && validDot && cleaned.all { it.isDigit() || it == '.' || it == '-' }) {
+                            inputStr = cleaned
+                        }
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    label = { Text(stringResource(R.string.converter_value_in, cat.units[safeFrom].label)) },
+                    trailingIcon = {
+                        val toggleSignDesc = stringResource(R.string.action_toggle_sign)
+                        TextButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                inputStr = when {
+                                    inputStr.isEmpty() -> "-"
+                                    inputStr.startsWith("-") -> inputStr.drop(1)
+                                    else -> "-$inputStr"
+                                }
+                            },
+                            modifier = Modifier.semantics { contentDescription = toggleSignDesc }
+                        ) {
+                            Text("±", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    cat.units.forEachIndexed { i, u ->
+                        FilterChip(
+                            selected = safeFrom == i,
+                            onClick = { fromIdx = i },
+                            label = { Text(u.label) }
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    FilledTonalIconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val prevFrom = safeFrom
+                            fromIdx = safeTo
+                            toIdx = prevFrom
+                        }
+                    ) {
+                        Icon(
+                            Icons.Rounded.SwapVert,
+                            contentDescription = stringResource(R.string.converter_swap_units)
+                        )
+                    }
+                }
+
+                Card(
+                    onClick = {
+                        converted?.let {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            copyToClipboard(context, it)
+                        }
+                    },
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(20.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${converted ?: "—"} ${cat.units[safeTo].label}",
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (converted != null) {
+                            IconButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    copyToClipboard(context, converted)
+                                }
+                            ) {
+                                Icon(
+                                    Icons.Rounded.ContentCopy,
+                                    contentDescription = stringResource(R.string.action_copy),
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    cat.units.forEachIndexed { i, u ->
+                        FilterChip(
+                            selected = safeTo == i,
+                            onClick = { toIdx = i },
+                            label = { Text(u.label) }
+                        )
+                    }
                 }
             }
+        }
+    }
+}
 
-            Card(
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                modifier = Modifier.fillMaxWidth()
+@Composable
+private fun TipCalculatorContent(
+    billStr: String,
+    onBillChange: (String) -> Unit,
+    tipPercentStr: String,
+    onTipPercentChange: (String) -> Unit,
+    splitCount: Int,
+    onSplitChange: (Int) -> Unit,
+    onCopy: (String) -> Unit,
+) {
+    val presets = listOf(5, 10, 15, 18, 20, 25)
+    val bill = billStr.replace(",", ".").toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    val tipPct = tipPercentStr.replace(",", ".").toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    val tipAmount = bill * tipPct / 100.0
+    val total = bill + tipAmount
+    val perPerson = total / splitCount
+
+    val primaryCopyValue = MathEvaluator.formatCurrency(if (splitCount > 1) perPerson else total)
+
+    OutlinedTextField(
+        value = billStr,
+        onValueChange = { raw ->
+            val cleaned = raw.replace(",", ".")
+            if (cleaned.count { it == '.' } <= 1 && cleaned.all { it.isDigit() || it == '.' }) onBillChange(cleaned)
+        },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        label = { Text(stringResource(R.string.tip_bill_amount)) },
+        modifier = Modifier.fillMaxWidth()
+    )
+
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        presets.forEach { pct ->
+            FilterChip(
+                selected = tipPercentStr == pct.toString(),
+                onClick = { onTipPercentChange(pct.toString()) },
+                label = { Text("$pct%") }
+            )
+        }
+    }
+
+    OutlinedTextField(
+        value = tipPercentStr,
+        onValueChange = { raw ->
+            val cleaned = raw.replace(",", ".")
+            if (cleaned.count { it == '.' } <= 1 && cleaned.all { it.isDigit() || it == '.' }) onTipPercentChange(cleaned)
+        },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        label = { Text(stringResource(R.string.tip_percentage)) },
+        modifier = Modifier.fillMaxWidth()
+    )
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column {
+            Text(
+                text = stringResource(R.string.tip_split),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = if (splitCount == 1) {
+                    stringResource(R.string.tip_person_singular)
+                } else {
+                    stringResource(R.string.tip_people_count, splitCount)
+                },
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            FilledTonalIconButton(
+                onClick = { onSplitChange(splitCount - 1) },
+                enabled = splitCount > 1
             ) {
-                Column(modifier = Modifier.padding(20.dp)) {
+                Icon(Icons.Rounded.Remove, contentDescription = stringResource(R.string.tip_decrease_split))
+            }
+            FilledTonalIconButton(
+                onClick = { onSplitChange(splitCount + 1) },
+                enabled = splitCount < 99
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.tip_increase_split))
+            }
+        }
+    }
+
+    Card(
+        onClick = { if (bill > 0.0) onCopy(primaryCopyValue) },
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "$converted ${cat.units[toIdx].label}",
+                        text = stringResource(
+                            if (splitCount > 1) R.string.tip_per_person_label else R.string.tip_total_label
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                    )
+                    Text(
+                        text = primaryCopyValue,
                         fontSize = 32.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 }
+                if (bill > 0.0) {
+                    IconButton(onClick = { onCopy(primaryCopyValue) }) {
+                        Icon(
+                            Icons.Rounded.ContentCopy,
+                            contentDescription = stringResource(R.string.action_copy),
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
             }
 
+            HorizontalDivider(color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.16f))
+
             Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                cat.units.forEachIndexed { i, u ->
-                    FilterChip(selected = toIdx == i, onClick = { toIdx = i }, label = { Text(u.label) })
+                Column {
+                    Text(
+                        text = stringResource(R.string.tip_amount_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                    )
+                    Text(
+                        text = MathEvaluator.formatCurrency(tipAmount),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = stringResource(R.string.tip_total_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                    )
+                    Text(
+                        text = MathEvaluator.formatCurrency(total),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
                 }
             }
         }

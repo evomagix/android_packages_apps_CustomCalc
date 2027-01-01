@@ -1,4 +1,53 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Calculadora</string>
+
+    <!-- Navigation & top bars -->
+    <string name="tab_calculator">Calculadora</string>
+    <string name="tab_converter">Conversor</string>
+    <string name="converter_title">Conversor de unidades</string>
+
+    <!-- Calculator UI -->
+    <string name="history_title">Historial</string>
+    <string name="history_empty">Sin operaciones recientes.</string>
+    <string name="history_clear">Borrar historial</string>
+    <string name="scientific_toggle">Funciones científicas</string>
+    <string name="action_copy">Copiar</string>
+    <string name="action_backspace">Borrar</string>
+    <string name="action_toggle_sign">Cambiar signo</string>
+    <string name="copied_to_clipboard">Copiado al portapapeles</string>
+    <string name="ok">OK</string>
+
+    <!-- Evaluator errors -->
+    <string name="error_divide_by_zero">No se puede dividir entre cero</string>
+    <string name="error_domain">Error de dominio</string>
+    <string name="error_overflow">Valor fuera de rango</string>
+    <string name="error_syntax">Error de sintaxis</string>
+
+    <!-- Unit converter categories -->
+    <string name="unit_length">Longitud</string>
+    <string name="unit_mass">Peso</string>
+    <string name="unit_temperature">Temperatura</string>
+    <string name="unit_volume">Volumen</string>
+    <string name="unit_data">Datos</string>
+    <string name="unit_speed">Velocidad</string>
+    <string name="unit_time">Tiempo</string>
+    <string name="unit_area">Área</string>
+    <string name="unit_tip">Propina</string>
+
+    <!-- Unit converter UI -->
+    <string name="converter_value_in">Valor en %1$s</string>
+    <string name="converter_swap_units">Intercambiar unidades</string>
+
+    <!-- Tip calculator -->
+    <string name="tip_bill_amount">Importe de la cuenta</string>
+    <string name="tip_percentage">Propina (%)</string>
+    <string name="tip_split">Dividir entre</string>
+    <string name="tip_people_count">%1$d personas</string>
+    <string name="tip_person_singular">1 persona</string>
+    <string name="tip_amount_label">Propina</string>
+    <string name="tip_total_label">Total</string>
+    <string name="tip_per_person_label">Por persona</string>
+    <string name="tip_decrease_split">Reducir personas</string>
+    <string name="tip_increase_split">Aumentar personas</string>
 </resources>

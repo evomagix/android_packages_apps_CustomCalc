@@ -1,4 +1,53 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Calculator</string>
+
+    <!-- Navigation & top bars -->
+    <string name="tab_calculator">Calculator</string>
+    <string name="tab_converter">Converter</string>
+    <string name="converter_title">Unit Converter</string>
+
+    <!-- Calculator UI -->
+    <string name="history_title">History</string>
+    <string name="history_empty">No recent calculations.</string>
+    <string name="history_clear">Clear history</string>
+    <string name="scientific_toggle">Scientific functions</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_backspace">Backspace</string>
+    <string name="action_toggle_sign">Toggle sign</string>
+    <string name="copied_to_clipboard">Copied to clipboard</string>
+    <string name="ok">OK</string>
+
+    <!-- Evaluator errors -->
+    <string name="error_divide_by_zero">Can\'t divide by zero</string>
+    <string name="error_domain">Domain error</string>
+    <string name="error_overflow">Value out of range</string>
+    <string name="error_syntax">Syntax error</string>
+
+    <!-- Unit converter categories -->
+    <string name="unit_length">Length</string>
+    <string name="unit_mass">Mass</string>
+    <string name="unit_temperature">Temperature</string>
+    <string name="unit_volume">Volume</string>
+    <string name="unit_data">Data</string>
+    <string name="unit_speed">Speed</string>
+    <string name="unit_time">Time</string>
+    <string name="unit_area">Area</string>
+    <string name="unit_tip">Tip</string>
+
+    <!-- Unit converter UI -->
+    <string name="converter_value_in">Value in %1$s</string>
+    <string name="converter_swap_units">Swap units</string>
+
+    <!-- Tip calculator -->
+    <string name="tip_bill_amount">Bill amount</string>
+    <string name="tip_percentage">Tip (%)</string>
+    <string name="tip_split">Split between</string>
+    <string name="tip_people_count">%1$d people</string>
+    <string name="tip_person_singular">1 person</string>
+    <string name="tip_amount_label">Tip</string>
+    <string name="tip_total_label">Total</string>
+    <string name="tip_per_person_label">Per person</string>
+    <string name="tip_decrease_split">Decrease people</string>
+    <string name="tip_increase_split">Increase people</string>
 </resources>
