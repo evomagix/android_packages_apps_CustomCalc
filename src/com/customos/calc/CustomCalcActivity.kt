@@ -5,19 +5,29 @@
 
 package com.customos.calc
 
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Bundle
 import android.os.UserHandle
 import android.provider.Settings
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -72,16 +82,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -90,12 +106,34 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+private enum class VaultSession {
+    CLOSED,
+    SETUP,
+    UNLOCKED,
+}
+
 class CustomCalcActivity : ComponentActivity() {
     private var incomingExpression by mutableStateOf<String?>(null)
     private var incomingNonce by mutableIntStateOf(0)
+    private var vaultSession by mutableStateOf(VaultSession.CLOSED)
+    private lateinit var vaultStore: StealthVaultStore
+
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                lockVaultOnPause()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        vaultStore = StealthVaultStore(applicationContext)
+        registerReceiver(
+            screenOffReceiver,
+            IntentFilter(Intent.ACTION_SCREEN_OFF),
+            Context.RECEIVER_NOT_EXPORTED,
+        )
         if (savedInstanceState == null) {
             handleProcessTextIntent(intent)
         }
@@ -104,10 +142,78 @@ class CustomCalcActivity : ComponentActivity() {
                 CustomCalcApp(
                     incomingExpression = incomingExpression,
                     incomingNonce = incomingNonce,
-                    onConsumeIncoming = { incomingExpression = null }
+                    onConsumeIncoming = { incomingExpression = null },
+                    vaultStore = vaultStore,
+                    vaultSession = vaultSession,
+                    onTryVaultTrigger = ::tryVaultTrigger,
+                    onLongHoldEquals = ::handleEqualsLongHold,
+                    onVaultSetupComplete = { openVaultUnlocked() },
+                    onCloseVault = ::closeVaultInApp,
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (vaultSession == VaultSession.CLOSED) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    override fun onPause() {
+        lockVaultOnPause()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(screenOffReceiver) }
+        super.onDestroy()
+    }
+
+    private fun openVaultSetup() {
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        vaultSession = VaultSession.SETUP
+    }
+
+    private fun openVaultUnlocked() {
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        vaultSession = VaultSession.UNLOCKED
+    }
+
+    private fun closeVaultInApp() {
+        vaultSession = VaultSession.CLOSED
+        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    private fun lockVaultOnPause() {
+        if (vaultSession != VaultSession.CLOSED) {
+            // Keep FLAG_SECURE through the pause transition so Recents never snapshots the vault.
+            vaultSession = VaultSession.CLOSED
+        }
+    }
+
+    private fun tryVaultTrigger(candidate: String): Boolean {
+        if (!vaultStore.isPinConfigured()) {
+            if (candidate == StealthVaultStore.DEFAULT_SETUP_CODE) {
+                openVaultSetup()
+                return true
+            }
+            return false
+        }
+        if (vaultStore.verifyPin(candidate)) {
+            openVaultUnlocked()
+            return true
+        }
+        return false
+    }
+
+    private fun handleEqualsLongHold(): Boolean {
+        if (!vaultStore.isPinConfigured()) {
+            openVaultSetup()
+            return true
+        }
+        return false
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -218,7 +324,21 @@ private fun CustomCalcApp(
     incomingExpression: String? = null,
     incomingNonce: Int = 0,
     onConsumeIncoming: () -> Unit = {},
+    vaultStore: StealthVaultStore,
+    vaultSession: VaultSession = VaultSession.CLOSED,
+    onTryVaultTrigger: (String) -> Boolean = { false },
+    onLongHoldEquals: () -> Boolean = { false },
+    onVaultSetupComplete: () -> Unit = {},
+    onCloseVault: () -> Unit = {},
 ) {
+    if (vaultSession == VaultSession.UNLOCKED) {
+        StealthVaultScreen(
+            store = vaultStore,
+            onLock = onCloseVault,
+        )
+        return
+    }
+
     var tab by rememberSaveable { mutableIntStateOf(0) }
 
     LaunchedEffect(incomingNonce) {
@@ -250,16 +370,33 @@ private fun CustomCalcApp(
                 CalculatorScreen(
                     incomingExpression = incomingExpression,
                     incomingNonce = incomingNonce,
-                    onConsumeIncoming = onConsumeIncoming
+                    onConsumeIncoming = onConsumeIncoming,
+                    onTryVaultTrigger = onTryVaultTrigger,
+                    onLongHoldEquals = onLongHoldEquals,
                 )
             } else {
                 UnitConverterScreen()
             }
         }
     }
+
+    if (vaultSession == VaultSession.SETUP) {
+        VaultPinSetupDialog(
+            isChangePin = false,
+            onDismiss = onCloseVault,
+            onPinConfirmed = { pin ->
+                if (vaultStore.setupPin(pin)) {
+                    onVaultSetupComplete()
+                } else {
+                    onCloseVault()
+                }
+            }
+        )
+    }
 }
 
 private val CONTINUE_TOKENS = setOf("+", "−", "×", "÷", "^", "%", "!", "^2", "^(-1)")
+private const val VAULT_LONG_HOLD_MS = 1500L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -267,6 +404,8 @@ private fun CalculatorScreen(
     incomingExpression: String? = null,
     incomingNonce: Int = 0,
     onConsumeIncoming: () -> Unit = {},
+    onTryVaultTrigger: (String) -> Boolean = { false },
+    onLongHoldEquals: () -> Boolean = { false },
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -347,7 +486,24 @@ private fun CalculatorScreen(
 
     fun evaluateNow() {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        val trimmed = expr.trim()
+        if (trimmed.isNotEmpty() && onTryVaultTrigger(trimmed)) {
+            expr = ""
+            justEvaluated = false
+            explicitError = null
+            return
+        }
         evaluateExpression(expr)
+    }
+
+    val currentEvaluateNow by rememberUpdatedState { evaluateNow() }
+    val currentLongHoldEquals by rememberUpdatedState {
+        if (onLongHoldEquals()) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            expr = ""
+            justEvaluated = false
+            explicitError = null
+        }
     }
 
     LaunchedEffect(incomingNonce, incomingExpression) {
@@ -536,53 +692,95 @@ private fun CalculatorScreen(
                                 "÷", "×", "−", "+", "%", "()" -> MaterialTheme.colorScheme.onSecondaryContainer
                                 else -> MaterialTheme.colorScheme.onSurface
                             }
-                            Surface(
-                                onClick = {
-                                    when (key) {
-                                        "AC" -> {
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            expr = ""
-                                            justEvaluated = false
-                                            explicitError = null
-                                        }
-                                        "DEL" -> {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            explicitError = null
-                                            justEvaluated = false
-                                            if (expr.isNotEmpty()) expr = expr.dropLast(1)
-                                        }
-                                        "=" -> evaluateNow()
-                                        "()" -> {
-                                            if (justEvaluated) {
-                                                append("(")
-                                            } else {
-                                                val open = expr.count { it == '(' }
-                                                val close = expr.count { it == ')' }
-                                                val canClose = expr.lastOrNull()?.let {
-                                                    it.isDigit() || it == ')' || it == 'π' || it == 'e' || it == '%' || it == '!'
-                                                } == true
-                                                append(if (open > close && canClose) ")" else "(")
+                            if (key == "=") {
+                                val interactionSource = remember { MutableInteractionSource() }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = bg,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(64.dp)
+                                        .clip(CircleShape)
+                                        .indication(interactionSource, LocalIndication.current)
+                                        .semantics { role = Role.Button }
+                                        .pointerInput(Unit) {
+                                            awaitEachGesture {
+                                                val down = awaitFirstDown(requireUnconsumed = false)
+                                                val press = PressInteraction.Press(down.position)
+                                                interactionSource.tryEmit(press)
+                                                try {
+                                                    val up = withTimeout(VAULT_LONG_HOLD_MS) {
+                                                        waitForUpOrCancellation()
+                                                    }
+                                                    if (up != null) {
+                                                        interactionSource.tryEmit(PressInteraction.Release(press))
+                                                        currentEvaluateNow()
+                                                    } else {
+                                                        interactionSource.tryEmit(PressInteraction.Cancel(press))
+                                                    }
+                                                } catch (_: PointerEventTimeoutCancellationException) {
+                                                    interactionSource.tryEmit(PressInteraction.Cancel(press))
+                                                    currentLongHoldEquals()
+                                                    waitForUpOrCancellation()
+                                                }
                                             }
                                         }
-                                        else -> append(key)
-                                    }
-                                },
-                                shape = CircleShape,
-                                color = bg,
-                                modifier = Modifier.weight(1f).height(64.dp)
-                            ) {
-                                Column(
-                                    verticalArrangement = Arrangement.Center,
-                                    horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    if (key == "DEL") {
-                                        Icon(
-                                            Icons.AutoMirrored.Rounded.Backspace,
-                                            contentDescription = stringResource(R.string.action_backspace),
-                                            tint = fg
-                                        )
-                                    } else {
+                                    Column(
+                                        verticalArrangement = Arrangement.Center,
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
                                         Text(key, fontSize = 24.sp, fontWeight = FontWeight.Medium, color = fg)
+                                    }
+                                }
+                            } else {
+                                Surface(
+                                    onClick = {
+                                        when (key) {
+                                            "AC" -> {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                expr = ""
+                                                justEvaluated = false
+                                                explicitError = null
+                                            }
+                                            "DEL" -> {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                explicitError = null
+                                                justEvaluated = false
+                                                if (expr.isNotEmpty()) expr = expr.dropLast(1)
+                                            }
+                                            "()" -> {
+                                                if (justEvaluated) {
+                                                    append("(")
+                                                } else {
+                                                    val open = expr.count { it == '(' }
+                                                    val close = expr.count { it == ')' }
+                                                    val canClose = expr.lastOrNull()?.let {
+                                                        it.isDigit() || it == ')' || it == 'π' || it == 'e' || it == '%' || it == '!'
+                                                    } == true
+                                                    append(if (open > close && canClose) ")" else "(")
+                                                }
+                                            }
+                                            else -> append(key)
+                                        }
+                                    },
+                                    shape = CircleShape,
+                                    color = bg,
+                                    modifier = Modifier.weight(1f).height(64.dp)
+                                ) {
+                                    Column(
+                                        verticalArrangement = Arrangement.Center,
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        if (key == "DEL") {
+                                            Icon(
+                                                Icons.AutoMirrored.Rounded.Backspace,
+                                                contentDescription = stringResource(R.string.action_backspace),
+                                                tint = fg
+                                            )
+                                        } else {
+                                            Text(key, fontSize = 24.sp, fontWeight = FontWeight.Medium, color = fg)
+                                        }
                                     }
                                 }
                             }

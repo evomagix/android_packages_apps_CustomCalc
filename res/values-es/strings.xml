@@ -51,4 +51,43 @@
     <string name="tip_per_person_label">Por persona</string>
     <string name="tip_decrease_split">Reducir personas</string>
     <string name="tip_increase_split">Aumentar personas</string>
+
+    <!-- Bóveda camuflada -->
+    <string name="vault_title">Bóveda camuflada</string>
+    <string name="vault_setup_title">Configurar PIN de bóveda</string>
+    <string name="vault_setup_desc">Elige un PIN de 4 a 8 dígitos. Escríbelo en la calculadora y pulsa = para abrir tu bóveda oculta.</string>
+    <string name="vault_change_pin_title">Cambiar PIN</string>
+    <string name="vault_change_pin_desc">Introduce un nuevo PIN de 4 a 8 dígitos para desbloquear tu bóveda oculta.</string>
+    <string name="vault_pin_label">PIN (4–8 dígitos)</string>
+    <string name="vault_pin_confirm_label">Confirmar PIN</string>
+    <string name="vault_pin_error_length">El PIN debe tener entre 4 y 8 dígitos.</string>
+    <string name="vault_pin_error_mismatch">Los PIN no coinciden.</string>
+    <string name="vault_pin_updated">PIN de la bóveda actualizado</string>
+    <string name="vault_save">Guardar</string>
+    <string name="vault_cancel">Cancelar</string>
+    <string name="vault_lock">Bloquear bóveda</string>
+    <string name="vault_add">Añadir</string>
+    <string name="vault_delete">Eliminar</string>
+    <string name="vault_tab_notes">Notas</string>
+    <string name="vault_tab_links">Enlaces y códigos</string>
+    <string name="vault_tab_apps">Apps</string>
+    <string name="vault_notes_empty">Aún no hay notas secretas.</string>
+    <string name="vault_links_empty">Aún no hay enlaces ni códigos privados.</string>
+    <string name="vault_apps_empty">Aún no hay accesos directos de apps.</string>
+    <string name="vault_untitled_note">Nota sin título</string>
+    <string name="vault_untitled_entry">Entrada sin título</string>
+    <string name="vault_new_note">Nueva nota secreta</string>
+    <string name="vault_edit_note">Editar nota secreta</string>
+    <string name="vault_note_title_label">Título</string>
+    <string name="vault_note_body_label">Nota</string>
+    <string name="vault_new_link">Nuevo enlace o código</string>
+    <string name="vault_edit_link">Editar enlace o código</string>
+    <string name="vault_link_label">Etiqueta</string>
+    <string name="vault_link_value_label">Enlace o código</string>
+    <string name="vault_mask_value">Ocultar valor por defecto</string>
+    <string name="vault_toggle_reveal">Mostrar u ocultar valor</string>
+    <string name="vault_open_link">Abrir enlace</string>
+    <string name="vault_pick_apps_title">Accesos directos privados</string>
+    <string name="vault_search_apps">Buscar apps</string>
+    <string name="vault_app_not_installed">La app ya no está instalada</string>
 </resources>
