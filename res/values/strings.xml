@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Calculator</string>
+    <string name="process_text_calculate">Calculate</string>
 
     <!-- Navigation & top bars -->
     <string name="tab_calculator">Calculator</string>

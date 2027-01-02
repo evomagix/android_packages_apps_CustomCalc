@@ -8,6 +8,7 @@ package com.customos.calc
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import android.os.UserHandle
 import android.provider.Settings
@@ -66,6 +67,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -89,15 +91,94 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 class CustomCalcActivity : ComponentActivity() {
+    private var incomingExpression by mutableStateOf<String?>(null)
+    private var incomingNonce by mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) {
+            handleProcessTextIntent(intent)
+        }
         setContent {
             CustomCalcTheme {
-                CustomCalcApp()
+                CustomCalcApp(
+                    incomingExpression = incomingExpression,
+                    incomingNonce = incomingNonce,
+                    onConsumeIncoming = { incomingExpression = null }
+                )
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleProcessTextIntent(intent)
+    }
+
+    private fun handleProcessTextIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_PROCESS_TEXT) return
+        val raw = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString() ?: return
+        val sanitized = sanitizeProcessTextExpression(raw)
+        if (sanitized.isNotEmpty()) {
+            incomingExpression = sanitized
+            incomingNonce++
+        }
+    }
 }
+
+private fun sanitizeProcessTextExpression(raw: String): String {
+    val decimalNormalized = normalizeNumericSeparators(raw)
+    return decimalNormalized
+        .replace(Regex("[€$£¥₹₩]"), "")
+        .replace(Regex("\\s+"), "")
+        .trimEnd('=')
+        .replace(Regex("(?<=\\d|[)\\]πe%!])[xX](?=[\\d(.+\\-−πe√a-zA-Z])"), "×")
+        .replace(Regex("(?<=\\d)[eE](?=[+\\-]?\\d)"), "E")
+        .replace('*', '×')
+        .replace('·', '×')
+        .replace('•', '×')
+        .replace('/', '÷')
+        .replace(':', '÷')
+        .replace(Regex("(?<!E)[\\-–—]"), "−")
+}
+
+private val NUMBER_TOKEN_REGEX = Regex("\\d[\\d.,]*")
+
+private fun normalizeNumericSeparators(input: String): String =
+    NUMBER_TOKEN_REGEX.replace(input) { match ->
+        val token = match.value
+        val hasComma = ',' in token
+        val hasDot = '.' in token
+        when {
+            hasComma && hasDot -> {
+                if (token.lastIndexOf(',') > token.lastIndexOf('.')) {
+                    // European style: 1.234,56 -> 1234.56
+                    token.replace(".", "").replace(',', '.')
+                } else {
+                    // US style: 1,234.56 -> 1234.56
+                    token.replace(",", "")
+                }
+            }
+            hasComma -> {
+                val parts = token.split(',')
+                if (parts.size > 2 && parts.drop(1).all { it.length == 3 }) {
+                    token.replace(",", "")
+                } else {
+                    token.replace(',', '.')
+                }
+            }
+            hasDot -> {
+                val parts = token.split('.')
+                if (parts.size > 2 && parts.drop(1).all { it.length == 3 }) {
+                    token.replace(".", "")
+                } else {
+                    token
+                }
+            }
+            else -> token
+        }
+    }
 
 private fun copyToClipboard(context: Context, text: String) {
     if (text.isBlank()) return
@@ -133,8 +214,18 @@ private fun CustomCalcTheme(content: @Composable () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CustomCalcApp() {
+private fun CustomCalcApp(
+    incomingExpression: String? = null,
+    incomingNonce: Int = 0,
+    onConsumeIncoming: () -> Unit = {},
+) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
+
+    LaunchedEffect(incomingNonce) {
+        if (!incomingExpression.isNullOrEmpty()) {
+            tab = 0
+        }
+    }
 
     Scaffold(
         bottomBar = {
@@ -155,7 +246,15 @@ private fun CustomCalcApp() {
         }
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding())) {
-            if (tab == 0) CalculatorScreen() else UnitConverterScreen()
+            if (tab == 0) {
+                CalculatorScreen(
+                    incomingExpression = incomingExpression,
+                    incomingNonce = incomingNonce,
+                    onConsumeIncoming = onConsumeIncoming
+                )
+            } else {
+                UnitConverterScreen()
+            }
         }
     }
 }
@@ -164,7 +263,11 @@ private val CONTINUE_TOKENS = setOf("+", "−", "×", "÷", "^", "%", "!", "^2",
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CalculatorScreen() {
+private fun CalculatorScreen(
+    incomingExpression: String? = null,
+    incomingNonce: Int = 0,
+    onConsumeIncoming: () -> Unit = {},
+) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val prefs = remember { context.getSharedPreferences("calc_history", Context.MODE_PRIVATE) }
@@ -214,14 +317,13 @@ private fun CalculatorScreen() {
         justEvaluated = false
     }
 
-    fun evaluateNow() {
-        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        if (expr.isEmpty()) return
-        when (val res = MathEvaluator.evaluateDetailed(expr, useDeg)) {
+    fun evaluateExpression(targetExpr: String) {
+        if (targetExpr.isEmpty()) return
+        when (val res = MathEvaluator.evaluateDetailed(targetExpr, useDeg)) {
             is EvalResult.Success -> {
                 val formatted = MathEvaluator.formatResult(res.value)
-                if (expr != formatted) {
-                    val record = "$expr = $formatted"
+                if (targetExpr != formatted) {
+                    val record = "$targetExpr = $formatted"
                     val nextHist = (listOf(record) + history).take(50)
                     history = nextHist
                     prefs.edit().putString("items", nextHist.joinToString("\n")).apply()
@@ -231,10 +333,28 @@ private fun CalculatorScreen() {
                 explicitError = null
             }
             is EvalResult.Error -> {
+                expr = targetExpr
                 explicitError = res.error
                 justEvaluated = false
             }
-            null -> Unit
+            null -> {
+                expr = targetExpr
+                explicitError = null
+                justEvaluated = false
+            }
+        }
+    }
+
+    fun evaluateNow() {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        evaluateExpression(expr)
+    }
+
+    LaunchedEffect(incomingNonce, incomingExpression) {
+        val target = incomingExpression
+        if (!target.isNullOrEmpty()) {
+            onConsumeIncoming()
+            evaluateExpression(target)
         }
     }
 
